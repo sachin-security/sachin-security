@@ -15,7 +15,21 @@ export interface SessionUser {
 
 export async function getSessionUser(): Promise<SessionUser | null> {
   const session = await auth();
-  return (session?.user as SessionUser) ?? null;
+  const user = (session?.user as SessionUser) ?? null;
+  if (!user?.employeeId) return user;
+  if (!user.employeeId.trim()) return { ...user, employeeId: null };
+
+  // Older accounts and sessions can use different casing from enrollment.
+  // Resolve to the stored ID before querying attendance, photos or payroll.
+  const employeeId = user.employeeId.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const employees = await getCollection("employees");
+  const matches = await employees.find(
+    { employeeId: { $regex: "^\\s*" + employeeId + "\\s*$", $options: "i" } },
+    { projection: { employeeId: 1 } },
+  ).limit(2).toArray();
+  if (matches.length === 1) return { ...user, employeeId: matches[0].employeeId };
+  if (matches.length > 1) return { ...user, employeeId: null };
+  return user;
 }
 
 type PermissionResult =
