@@ -1,7 +1,7 @@
 import { RekognitionClient, CreateFaceLivenessSessionCommand, GetFaceLivenessSessionResultsCommand, CompareFacesCommand, DetectFacesCommand } from "@aws-sdk/client-rekognition";
 import { STSClient, AssumeRoleCommand } from "@aws-sdk/client-sts";
 import { getR2Object } from "@/app/lib/r2";
-import { awsFaceConfigured, livenessPassed, threshold, validEnrollmentKey } from "@/app/lib/awsFacePolicy";
+import { awsFaceConfigured, livenessPassed, threshold, validEnrollmentKey, legacyEnrollmentUploadId } from "@/app/lib/awsFacePolicy";
 
 function configuration() {
   if (!awsFaceConfigured()) throw new Error("AWS face verification is not configured");
@@ -35,7 +35,7 @@ export async function awsFaceProvider(path: string, payload: Record<string, unkn
     return { processingStopped: false, deletionCompleted: false };
   }
   if (path === "sessions/start") {
-    if (!validEnrollmentKey(payload.referencePhotoKey)) throw new Error("Re-upload the enrollment photo before using AWS face verification");
+    if (!validEnrollmentKey(payload.referencePhotoKey) && !legacyEnrollmentUploadId(payload.referencePhotoUrl)) throw new Error("Re-upload the enrollment photo before using AWS face verification");
     const result = await client.send(new CreateFaceLivenessSessionCommand({
       ClientRequestToken: String(payload.sessionId), Settings: {
         AuditImagesLimit: 0,
@@ -45,7 +45,8 @@ export async function awsFaceProvider(path: string, payload: Record<string, unkn
     if (!result.SessionId) throw new Error("AWS did not create a liveness session");
     return { providerSessionId: result.SessionId, captureMode: "aws", region: config.region };
   }
-  if (path !== "sessions/check" || typeof payload.providerSessionId !== "string" || !validEnrollmentKey(payload.referencePhotoKey)) throw new Error("Invalid AWS face operation");
+  const uploadId = legacyEnrollmentUploadId(payload.referencePhotoUrl);
+  if (path !== "sessions/check" || typeof payload.providerSessionId !== "string" || (!validEnrollmentKey(payload.referencePhotoKey) && !uploadId)) throw new Error("Invalid AWS face operation");
   const result = await client.send(new GetFaceLivenessSessionResultsCommand({ SessionId: payload.providerSessionId }));
   const base = { sessionId: payload.sessionId, subject: payload.subject, status: "failed", livenessPassed: false, faceMatched: false };
   if (result.SessionId !== payload.providerSessionId) return { ...base, reason: "invalid_session" };
@@ -62,9 +63,19 @@ export async function awsFaceProvider(path: string, payload: Record<string, unkn
     return { ...base, reason };
   }
   if (!result.ReferenceImage?.Bytes) return { ...base, reason: "capture_missing" };
-  // Only read a validated profiles/ key from the private configured R2 bucket.
-  // Never fetch an arbitrary enrollment URL, and never persist live face bytes.
-  const enrollment = await getR2Object(payload.referencePhotoKey);
+  // Read only the enrollment reference supplied by the employee's stored record.
+  // Legacy photos live in MongoDB; newer photos use the configured R2 bucket.
+  let enrollment: { bytes: Uint8Array };
+  if (uploadId) {
+    const { ObjectId } = await import("mongodb");
+    const { getCollection } = await import("@/app/lib/db");
+    const uploads = await getCollection("uploads");
+    const file = await uploads.findOne({ _id: new ObjectId(uploadId) }, { projection: { data: 1 } });
+    if (typeof file?.data !== "string" || file.data.length > 7 * 1024 * 1024) throw new Error("Enrollment photo is missing or too large");
+    enrollment = { bytes: Buffer.from(file.data, "base64") };
+  } else {
+    enrollment = await getR2Object(payload.referencePhotoKey as string);
+  }
   if (!enrollment.bytes.length || enrollment.bytes.length > 5 * 1024 * 1024) throw new Error("Enrollment image size is invalid");
   const detected = await client.send(new DetectFacesCommand({ Image: { Bytes: enrollment.bytes }, Attributes: ["DEFAULT"] }));
   if (detected.FaceDetails?.length !== 1) return { ...base, reason: "enrollment_face_invalid" };

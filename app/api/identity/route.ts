@@ -129,7 +129,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ credentials }, { headers: { "Cache-Control": "no-store" } });
     }
     if (session.provider === "aws" && session.referencePhotoKey !== employee.profileFilename) return NextResponse.json({ error: "Enrollment photo changed. Verify again." }, { status: 409 });
-    const result = await identityProvider("sessions/check", { providerSessionId: session.providerSessionId, sessionId: session.id, subject: employeeId, kind, provider: session.provider || "hosted", referencePhotoKey: employee.profileFilename });
+    const result = await identityProvider("sessions/check", { providerSessionId: session.providerSessionId, sessionId: session.id, subject: employeeId, kind, provider: session.provider || "hosted", referencePhotoKey: employee.profileFilename, referencePhotoUrl: employee.profileUrl });
     if (!verifiedResult(kind, result, employeeId, session.id)) {
       if (session.provider === "aws" && kind === "face") {
         const messages: Record<string, string> = {

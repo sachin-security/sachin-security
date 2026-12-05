@@ -231,6 +231,13 @@ function awsFixture(overrides = {}) {
   const mod = load('app/lib/awsFace.ts', {
     '@aws-sdk/client-rekognition': { ...sdk, RekognitionClient: Rekognition },
     '@/app/lib/r2': { getR2Object: async key => { calls.push({ name: 'R2', key }); return { bytes: new Uint8Array([2]) }; } },
+    '@/app/lib/db': { getCollection: async name => {
+      assert.equal(name, 'uploads');
+      return { findOne: async filter => {
+        calls.push({ name: 'LegacyPhoto', id: String(filter._id) });
+        return { data: Buffer.from([2]).toString('base64') };
+      } };
+    } },
   });
   return { mod, calls, sessionId };
 }
@@ -242,6 +249,24 @@ function setupAwsTestEnv() {
   process.env.FACE_AWS_SECRET_ACCESS_KEY = 'synthetic-secret';
   process.env.FACE_AWS_BROWSER_ROLE_ARN = 'arn:aws:iam::123456789012:role/Test';
 }
+
+test('AWS uses a stored legacy MongoDB enrollment photo after successful liveness', async () => {
+  setupAwsTestEnv();
+  const f = awsFixture();
+  const referencePhotoUrl = '/api/download/profile/6929edcf2c235467e951fb3d';
+  await f.mod.awsFaceProvider('sessions/start', { sessionId: 'legacy', referencePhotoKey: 'old.jpg', referencePhotoUrl });
+  const result = await f.mod.awsFaceProvider('sessions/check', {
+    sessionId: 'legacy', subject: 'ss-3', providerSessionId: f.sessionId,
+    referencePhotoKey: 'old.jpg', referencePhotoUrl,
+  });
+  assert.equal(result.faceMatched, true);
+  assert.equal(result.livenessPassed, true);
+  assert.equal(f.calls.filter(c => c.name === 'LegacyPhoto').length, 1);
+  assert.equal(f.calls.some(c => c.name === 'R2'), false);
+  for (const url of ['https://example.com/api/download/profile/6929edcf2c235467e951fb3d', referencePhotoUrl + '?id=other', '/api/download/profile/../other']) {
+    await assert.rejects(() => f.mod.awsFaceProvider('sessions/start', { sessionId: 'legacy', referencePhotoUrl: url }));
+  }
+});
 test('AWS creates no audit-image or S3 output and refuses arbitrary reference URLs/keys', async () => {
   setupAwsTestEnv();
   const f = awsFixture();

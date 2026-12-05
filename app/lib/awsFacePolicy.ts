@@ -12,6 +12,11 @@ export function validEnrollmentKey(value: unknown): value is string {
   return typeof value === "string" && /^profiles\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png)$/i.test(value);
 }
 
+export function legacyEnrollmentUploadId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return /^\/api\/download\/profile\/([a-f0-9]{24})$/i.exec(value)?.[1] ?? null;
+}
+
 export function livenessPassed(status: unknown, score: unknown, minimum: number): boolean {
   return status === "SUCCEEDED" && typeof score === "number" && Number.isFinite(score) && score >= minimum && score <= 100;
 }
