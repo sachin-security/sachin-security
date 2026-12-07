@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
 
   const employeesColl = await getCollection("employees");
   const emps = await employeesColl
-    .find({ workLocation: location }, { projection: { _id: 0, employeeId: 1, fullName: 1, designation: 1 } })
+    .find({ workLocation: location, status: "Active" }, { projection: { _id: 0, employeeId: 1, fullName: 1, designation: 1 } })
     .sort({ fullName: 1 })
     .toArray();
 

@@ -43,10 +43,10 @@ export async function GET(request: NextRequest) {
 
   const employees = await getCollection("employees");
   const employee = await employees.findOne(
-    { employeeId },
+    { employeeId, status: "Active" },
     { projection: { _id: 0, employeeId: 1, fullName: 1, designation: 1, workLocation: 1 } }
   );
-  if (!employee) return NextResponse.json({ success: false, error: "Employee not found" }, { status: 404 });
+  if (!employee) return NextResponse.json({ success: false, error: "Active employee not found. Attendance downloads are available for active employees." }, { status: 404 });
 
   const attendance = await getCollection("attendance");
   const records = await attendance.find({ employeeId, date: { $regex: `^${month}` } }).toArray();
